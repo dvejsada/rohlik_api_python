@@ -10,6 +10,7 @@ from ..errors import APIRequestFailedError
 from ..http_client import HTTP_ERRORS
 from ..models import DeliveryTracking, NextDelivery, OrderItem, UpcomingOrder
 from .base import BaseService
+from .products import FAVOURITES_PAGE_SIZE, ProductService
 
 TrackingOutcome = Literal["ok", "not_found", "failed"]
 
@@ -238,8 +239,10 @@ class OrderService(BaseService):
         """Get the line items of a single order.
 
         Works for upcoming and delivered orders alike. It is built on
-        :meth:`get_detail` (``/api/v3/orders/{order_id}``), so it costs one
-        request.
+        :meth:`get_detail` (``/api/v3/orders/{order_id}``). Lines without a
+        picture are completed from the product cards of all of them together,
+        so it costs one request, or two when pictures are missing (one more per
+        further 50 missing products).
 
         Args:
             order_id: The ID of the order (``id`` of an entry from
@@ -252,5 +255,25 @@ class OrderService(BaseService):
         detail = await self.get_detail(order_id)
         if detail is None:
             return None
-        items = detail.get("items") or []
-        return [OrderItem.from_api(item, self._cdn_url) for item in items if isinstance(item, dict)]
+        entries = detail.get("items") or []
+        items = [OrderItem.from_api(e, self._cdn_url) for e in entries if isinstance(e, dict)]
+        await self._add_missing_images(items)
+        return items
+
+    async def _add_missing_images(self, items: list[OrderItem]) -> None:
+        """Fill in pictures from the product cards; a failure leaves them None."""
+        missing = list(dict.fromkeys(i.id for i in items if i.image is None and i.id is not None))
+        products = ProductService(self._http, self._auth)
+        images: dict[int, str | None] = {}
+        for start in range(0, len(missing), FAVOURITES_PAGE_SIZE):
+            try:
+                cards = await products.get_cards(missing[start : start + FAVOURITES_PAGE_SIZE])
+            except ValueError as err:
+                _LOGGER.warning("Unreadable product cards for order items: %s", err)
+                return
+            if cards is None:
+                return
+            images.update({card.id: card.image for card in cards if card.id is not None})
+        for item in items:
+            if item.image is None and item.id is not None:
+                item.image = images.get(item.id)

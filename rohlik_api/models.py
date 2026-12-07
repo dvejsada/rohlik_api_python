@@ -414,6 +414,30 @@ class ProductCard:
         )
 
 
+@dataclass(slots=True)
+class Product:
+    """One product by ID: name, current price, stock and picture.
+
+    Returned by :meth:`~rohlik_api.services.ProductService.get_product`.
+
+    Attributes:
+        id: Product ID.
+        name: Product name.
+        price: Current price in :attr:`currency`, or ``None`` if the shop sends
+            no product card.
+        currency: ISO 4217 currency code, or ``None``.
+        in_stock: Whether it can be ordered, or ``None`` if unknown.
+        image: Full URL of the product image, or ``None``.
+    """
+
+    id: int
+    name: str | None
+    price: float | None = None
+    currency: str | None = None
+    in_stock: bool | None = None
+    image: str | None = None
+
+
 # ---------------------------------------------------------------------------
 # Delivery slots
 # ---------------------------------------------------------------------------
@@ -437,8 +461,8 @@ class DeliverySlot:
         type: Raw slot type, e.g. ``"VIRTUAL"`` or ``"ON_TIME"``.
         date: Delivery day as ``YYYY-MM-DD``.
         day_label: The shop's label for the day, e.g. ``"Morgen"``.
-        since: Start of the window as an ISO 8601 timestamp with offset.
-        till: End of the window as an ISO 8601 timestamp with offset.
+        since: Start of the window (aware), or None if the API sends no valid time.
+        till: End of the window (aware), or None.
         window: The shop's display text, e.g. ``"11:00 – 12:00"``.
         minutes: Length of the window in minutes (60 or 15 for known types).
         free_percent: Remaining capacity in percent (0 = fully booked).
@@ -453,8 +477,8 @@ class DeliverySlot:
     type: str
     date: str
     day_label: str
-    since: str
-    till: str
+    since: datetime | None
+    till: datetime | None
     window: str = ""
     minutes: int = 60
     free_percent: int = 0
@@ -485,8 +509,8 @@ class DeliverySlot:
             type=slot_type,
             date=date,
             day_label=day_label,
-            since=interval.get("since") or data.get("since") or "",
-            till=interval.get("till") or data.get("till") or "",
+            since=parse_datetime(interval.get("since") or data.get("since")),
+            till=parse_datetime(interval.get("till") or data.get("till")),
             window=data.get("timeWindow") or "",
             minutes=15 if slot_type == SLOT_TYPE_QUARTER else 60,
             free_percent=max(free, 0),
@@ -522,7 +546,11 @@ class DeliverySlot:
                         slots.append(
                             cls.from_api(entry, day.get("date") or "", day.get("label") or "")
                         )
-        slots.sort(key=lambda s: (s.since, s.minutes != 60, s.till))
+
+        def instant(value: datetime | None) -> float:
+            return value.timestamp() if value else math.inf
+
+        slots.sort(key=lambda s: (instant(s.since), s.minutes != 60, instant(s.till)))
         return slots
 
 
@@ -547,8 +575,8 @@ class OrderItem:
         textual_amount: Textual packaging/amount, e.g. ``"1 l"``.
         currency: ISO 4217 currency code of the prices, or an empty string if
             the API omits it.
-        image: Full URL of the product image (from ``imgPath``), or ``None`` if
-            the API omits it.
+        image: Full URL of the product image (from ``imgPath``; completed from
+            the product card by ``orders.get_items``), or ``None``.
     """
 
     id: int | None
@@ -591,7 +619,7 @@ class RecipeSummary:
         id: Recipe ID. Use it with ``recipes.get_detail``.
         name: Recipe name.
         link: Relative web path to the recipe on rohlik.cz.
-        image: Relative path to the recipe image.
+        image: Full URL of the recipe image, or ``None``.
         is_favorite: Whether the recipe is marked as a favourite by the user.
         is_new: Whether the recipe is flagged as new.
         is_best_seller: Whether the recipe is flagged as a best seller.
@@ -606,13 +634,13 @@ class RecipeSummary:
     is_best_seller: bool = False
 
     @classmethod
-    def from_api(cls, data: dict[str, Any]) -> RecipeSummary:
+    def from_api(cls, data: dict[str, Any], cdn_url: str = "") -> RecipeSummary:
         """Build a :class:`RecipeSummary` from a meals entry."""
         return cls(
             id=data.get("id"),
             name=data.get("name"),
             link=data.get("link"),
-            image=data.get("image"),
+            image=image_url(data.get("image"), cdn_url),
             is_favorite=data.get("isFavorite", False),
             is_new=data.get("isNew", False),
             is_best_seller=data.get("isBestSeller", False),
@@ -633,11 +661,11 @@ class RecipeSearchResults:
     total_hits: int = 0
 
     @classmethod
-    def from_api(cls, payload: dict[str, Any]) -> RecipeSearchResults:
+    def from_api(cls, payload: dict[str, Any], cdn_url: str = "") -> RecipeSearchResults:
         """Build :class:`RecipeSearchResults` from a recipe search response."""
         data = payload.get("data", {})
         return cls(
-            recipes=[RecipeSummary.from_api(meal) for meal in data.get("meals", [])],
+            recipes=[RecipeSummary.from_api(meal, cdn_url) for meal in data.get("meals", [])],
             total_hits=data.get("totalHits", 0),
         )
 
@@ -653,7 +681,7 @@ class IngredientItem:
         ingredient_name: Textual amount and name, e.g. ``"2 větší mrkve"``.
         products_count: Number of purchasable products available for this
             ingredient.
-        image: Relative path to the ingredient image.
+        image: Full URL of the ingredient image, or ``None``.
     """
 
     name: str | None
@@ -663,14 +691,14 @@ class IngredientItem:
     image: str | None
 
     @classmethod
-    def from_api(cls, data: dict[str, Any]) -> IngredientItem:
+    def from_api(cls, data: dict[str, Any], cdn_url: str = "") -> IngredientItem:
         """Build an :class:`IngredientItem` from an ingredient entry."""
         return cls(
             name=data.get("name"),
             ingredient_id=data.get("ingredientId"),
             ingredient_name=data.get("ingredientName"),
             products_count=data.get("productsCount"),
-            image=data.get("imgPath"),
+            image=image_url(data.get("imgPath"), cdn_url),
         )
 
 
@@ -689,12 +717,12 @@ class IngredientGroup:
     items: list[IngredientItem] = field(default_factory=list)
 
     @classmethod
-    def from_api(cls, data: dict[str, Any]) -> IngredientGroup:
+    def from_api(cls, data: dict[str, Any], cdn_url: str = "") -> IngredientGroup:
         """Build an :class:`IngredientGroup` from an ingredients entry."""
         return cls(
             name=data.get("name"),
             position=data.get("position"),
-            items=[IngredientItem.from_api(item) for item in data.get("items", [])],
+            items=[IngredientItem.from_api(item, cdn_url) for item in data.get("items", [])],
         )
 
 
@@ -764,7 +792,7 @@ class RecipeDetail:
             ("within an hour"). This is a display string, not a number.
         servings: Raw list of serving options, in the API's own shape (each
             entry typically has ``name`` and ``default``).
-        image: Relative path to the recipe image.
+        image: Full URL of the recipe image, or ``None``.
         author: The recipe's author.
         tips: Free-text tips for preparing the recipe.
         ingredients: Ingredients, grouped into named sections.
@@ -786,7 +814,7 @@ class RecipeDetail:
     link: str | None = None
 
     @classmethod
-    def from_api(cls, payload: dict[str, Any]) -> RecipeDetail:
+    def from_api(cls, payload: dict[str, Any], cdn_url: str = "") -> RecipeDetail:
         """Build a :class:`RecipeDetail` from a recipe detail response."""
         data = payload.get("data", {})
         author = data.get("author", {})
@@ -795,10 +823,12 @@ class RecipeDetail:
             name=data.get("name"),
             duration=data.get("duration"),
             servings=data.get("servings", []),
-            image=data.get("image", {}).get("path"),
+            image=image_url((data.get("image") or {}).get("path"), cdn_url),
             author=RecipeAuthor(name=author.get("name"), annotation=author.get("annotation")),
             tips=[tip.get("content") for tip in data.get("tips", [])],
-            ingredients=[IngredientGroup.from_api(group) for group in data.get("ingredients", [])],
+            ingredients=[
+                IngredientGroup.from_api(group, cdn_url) for group in data.get("ingredients", [])
+            ],
             directions=[
                 DirectionSection.from_api(section) for section in data.get("directions", [])
             ],
@@ -814,7 +844,7 @@ class IngredientProduct:
     Attributes:
         product_id: Product ID. Use it with ``cart.add_items``.
         name: Product name.
-        image: Relative path to the product image.
+        image: Full URL of the product image, or ``None``.
         price: Pre-formatted price string, e.g. ``"41.88 Kč"``.
         price_value: The raw numeric price (the ``full`` amount) behind
             :attr:`price`.
@@ -836,13 +866,13 @@ class IngredientProduct:
     is_favorite: bool = False
 
     @classmethod
-    def from_api(cls, data: dict[str, Any]) -> IngredientProduct:
+    def from_api(cls, data: dict[str, Any], cdn_url: str = "") -> IngredientProduct:
         """Build an :class:`IngredientProduct` from a product entry."""
         price_info = data.get("price", {})
         return cls(
             product_id=data.get("productId"),
             name=data.get("productName"),
-            image=data.get("imgPath"),
+            image=image_url(data.get("imgPath"), cdn_url),
             price=format_price(price_info),
             price_value=price_info.get("full"),
             unit=data.get("unit"),
@@ -868,11 +898,11 @@ class IngredientProductGroup:
     total_hits: int = 0
 
     @classmethod
-    def from_api(cls, data: dict[str, Any]) -> IngredientProductGroup:
+    def from_api(cls, data: dict[str, Any], cdn_url: str = "") -> IngredientProductGroup:
         """Build an :class:`IngredientProductGroup` from an ingredients entry."""
         return cls(
             ingredient_id=data.get("id"),
-            products=[IngredientProduct.from_api(p) for p in data.get("products", [])],
+            products=[IngredientProduct.from_api(p, cdn_url) for p in data.get("products", [])],
             total_hits=data.get("totalHits", 0),
         )
 
@@ -888,12 +918,12 @@ class IngredientProducts:
     ingredients: list[IngredientProductGroup] = field(default_factory=list)
 
     @classmethod
-    def from_api(cls, payload: dict[str, Any]) -> IngredientProducts:
+    def from_api(cls, payload: dict[str, Any], cdn_url: str = "") -> IngredientProducts:
         """Build :class:`IngredientProducts` from an ingredient products response."""
         data = payload.get("data", {})
         return cls(
             ingredients=[
-                IngredientProductGroup.from_api(ing) for ing in data.get("ingredients", [])
+                IngredientProductGroup.from_api(ing, cdn_url) for ing in data.get("ingredients", [])
             ]
         )
 

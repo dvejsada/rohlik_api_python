@@ -33,6 +33,7 @@ from .models import (
     NextDelivery,
     NutritionalValue,
     OrderItem,
+    Product,
     ProductCard,
     ProductComposition,
     ProductPrice,
@@ -48,7 +49,7 @@ from .models import (
 )
 from .sites import SITES, Site
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 __all__ = [
     # Main client (facade)
     "RohlikAPI",
@@ -71,6 +72,7 @@ __all__ = [
     "Allergens",
     "ProductPrice",
     "ProductCard",
+    "Product",
     "OrderItem",
     "RecipeSearchResults",
     "RecipeSummary",

@@ -6,9 +6,11 @@ import logging
 from typing import Any
 
 from ..endpoints import Endpoints
+from ..helpers import image_url
 from ..http_client import HTTP_ERRORS
 from ..models import (
     AISummary,
+    Product,
     ProductCard,
     ProductComposition,
     ProductPrice,
@@ -306,6 +308,49 @@ class ProductService(BaseService):
         except HTTP_ERRORS as err:
             _LOGGER.warning("Error fetching detail for product %s: %s", product_id, err)
             return None
+
+    def _image_from_detail(self, detail: dict[str, Any]) -> str | None:
+        """First picture of a product detail: ``images``, else ``imgPath``."""
+        images = detail.get("images")
+        for candidate in images if isinstance(images, list) else []:
+            url = image_url(candidate, self._cdn_url)
+            if url:
+                return url
+        return image_url(detail.get("imgPath"), self._cdn_url)
+
+    async def get_product(self, product_id: int) -> Product | None:
+        """Get name, price, currency, stock and picture of one product.
+
+        Uses the product card (one request). Only if the card is missing or has
+        no picture, the product detail is requested as well.
+
+        Args:
+            product_id: The ID of the product.
+
+        Returns:
+            A :class:`Product`, or None if neither the card nor the detail is
+            available.
+        """
+        cards = await self.get_cards([product_id])
+        card = cards[0] if cards else None
+        image = card.image if card else None
+        detail: dict[str, Any] = {}
+        if image is None:
+            raw = await self.get_detail(product_id)
+            detail = raw if isinstance(raw, dict) else {}
+            image = self._image_from_detail(detail)
+        if card is None:
+            if not detail:
+                return None
+            return Product(id=product_id, name=detail.get("name"), image=image)
+        return Product(
+            id=product_id,
+            name=card.name,
+            price=card.price,
+            currency=card.currency,
+            in_stock=card.in_stock,
+            image=image,
+        )
 
     async def get_categories(self, product_id: int) -> list[dict[str, Any]] | None:
         """Get the category hierarchy for a product.

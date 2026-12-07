@@ -219,6 +219,15 @@ for card in deals or []:
 favourites = await client.products.get_favourites()
 for card in favourites or []:
     print(card.id, card.name, card.amount, card.image, card.in_stock)
+ids = await client.products.get_favourite_ids()  # only the product IDs
+
+# One product with picture -> Product | None
+# Product: id, name, price, currency, in_stock, image
+product = await client.products.get_product(product_id=1384964)
+
+# Image helpers: full URL from an API imgPath
+cdn = cdn_url_for("https://www.gurkerl.at")  # "https://cdn.gurkerl.at"
+url = image_url("/images/grocery/products/1/1.jpg", cdn)
 ```
 
 ### Orders service (`client.orders`)
@@ -241,7 +250,8 @@ nxt = await client.orders.get_next_delivery()
 
 # Line items of one order (upcoming or delivered) -> list[OrderItem] | None
 # OrderItem: id (product), name, quantity, price, unit_price, textual_amount,
-# currency, image. Uses the same request as get_detail.
+# currency, image. Costs one request, two if some lines carry no picture
+# (those are looked up together via the product cards).
 items = await client.orders.get_items(order_id=12345678)
 ```
 
@@ -265,7 +275,8 @@ you are currently delivered to) and caches the result.
 
 `get_slots()` parses the same response into a sorted `list[DeliverySlot]`: every
 one-hour window (`type` `"VIRTUAL"`, `minutes` 60) and, where the shop offers them,
-the 15-minute windows (`"ON_TIME"`, `minutes` 15, usually `premium`). Fully booked
+the 15-minute windows (`"ON_TIME"`, `minutes` 15, usually `premium`). `since` and
+`till` are aware datetimes (or `None`). Fully booked
 windows are included with `free_percent` 0 (`available` is False).
 
 ### Account service (`client.account`)
