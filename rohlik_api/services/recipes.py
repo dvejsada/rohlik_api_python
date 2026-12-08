@@ -35,7 +35,7 @@ class RecipeService(BaseService):
             url = Endpoints.recipe_search(query, limit=limit, offset=offset)
             response = await self._http.get(url)
             response.raise_for_status()
-            return RecipeSearchResults.from_api(response.json())
+            return RecipeSearchResults.from_api(response.json(), self._cdn_url)
         except HTTP_ERRORS as err:
             _LOGGER.warning("Error searching recipes: %s", err)
             return None
@@ -55,7 +55,7 @@ class RecipeService(BaseService):
         try:
             response = await self._http.get(Endpoints.recipe_detail(recipe_id))
             response.raise_for_status()
-            return RecipeDetail.from_api(response.json())
+            return RecipeDetail.from_api(response.json(), self._cdn_url)
         except HTTP_ERRORS as err:
             _LOGGER.warning("Error fetching recipe detail: %s", err)
             return None
@@ -81,7 +81,7 @@ class RecipeService(BaseService):
         try:
             response = await self._http.post(Endpoints.INGREDIENT_PRODUCTS, json=payload)
             response.raise_for_status()
-            return IngredientProducts.from_api(response.json())
+            return IngredientProducts.from_api(response.json(), self._cdn_url)
         except HTTP_ERRORS as err:
             _LOGGER.warning("Error fetching ingredient products: %s", err)
             return None

@@ -21,7 +21,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal, Protocol
 
-from .helpers import format_price, parse_datetime
+from .helpers import format_price, image_url, parse_datetime
 
 # ---------------------------------------------------------------------------
 # Cart
@@ -44,6 +44,8 @@ class CartItem:
         brand: Brand name, or an empty string if unknown.
         currency: ISO 4217 currency code of :attr:`price`, e.g. ``"CZK"``, or an
             empty string if the API omits it.
+        image: Full URL of the product image (from ``imgPath``), or ``None`` if
+            the API omits it.
     """
 
     id: str
@@ -54,10 +56,15 @@ class CartItem:
     category_name: str = ""
     brand: str = ""
     currency: str = ""
+    image: str | None = None
 
     @classmethod
-    def from_api(cls, item_id: str, data: dict[str, Any]) -> CartItem:
-        """Build a :class:`CartItem` from a cart ``items`` entry."""
+    def from_api(cls, item_id: str, data: dict[str, Any], cdn_url: str = "") -> CartItem:
+        """Build a :class:`CartItem` from a cart ``items`` entry.
+
+        ``cdn_url`` is the shop's image CDN, used to complete a relative
+        ``imgPath`` (see :func:`~rohlik_api.helpers.image_url`).
+        """
         return cls(
             id=item_id,
             cart_item_id=data.get("orderFieldId", ""),
@@ -67,6 +74,7 @@ class CartItem:
             category_name=data.get("primaryCategoryName", ""),
             brand=data.get("brand", ""),
             currency=data.get("currency", ""),
+            image=image_url(data.get("imgPath"), cdn_url),
         )
 
 
@@ -101,11 +109,11 @@ class Cart:
     currency: str | None = None
 
     @classmethod
-    def from_api(cls, payload: dict[str, Any]) -> Cart:
+    def from_api(cls, payload: dict[str, Any], cdn_url: str = "") -> Cart:
         """Build a :class:`Cart` from a ``/v2/cart`` response."""
         data = payload.get("data", {})
         items: dict[str, Any] = data.get("items", {})
-        products = [CartItem.from_api(pid, pdata) for pid, pdata in items.items()]
+        products = [CartItem.from_api(pid, pdata, cdn_url) for pid, pdata in items.items()]
         return cls(
             total_price=data.get("totalPrice", 0),
             total_items=len(items),
@@ -133,6 +141,8 @@ class ProductSearchResult:
             API omitted price information).
         brand: Brand name, if known.
         amount: Textual packaging/amount, e.g. ``"500 g"``.
+        image: Full URL of the product image (from ``imgPath``), or ``None`` if
+            the API omits it.
     """
 
     id: int | None
@@ -140,16 +150,22 @@ class ProductSearchResult:
     price: str
     brand: str | None = None
     amount: str | None = None
+    image: str | None = None
 
     @classmethod
-    def from_api(cls, data: dict[str, Any]) -> ProductSearchResult:
-        """Build a :class:`ProductSearchResult` from a product list entry."""
+    def from_api(cls, data: dict[str, Any], cdn_url: str = "") -> ProductSearchResult:
+        """Build a :class:`ProductSearchResult` from a product list entry.
+
+        ``cdn_url`` is the shop's image CDN, used to complete a relative
+        ``imgPath`` (see :func:`~rohlik_api.helpers.image_url`).
+        """
         return cls(
             id=data.get("productId"),
             name=data.get("productName"),
             price=format_price(data.get("price")),
             brand=data.get("brand"),
             amount=data.get("textualAmount"),
+            image=image_url(data.get("imgPath"), cdn_url),
         )
 
 
@@ -347,6 +363,8 @@ class ProductCard:
         on_sale: True when the product currently has a sale price.
         sale_valid_till: ISO timestamp the sale is valid until, if on sale.
         in_stock: True when the product is available to order.
+        image: Full URL of the product image (from ``image.path`` or
+            ``imgPath``), or ``None`` if the API omits it.
     """
 
     id: int | None
@@ -361,10 +379,17 @@ class ProductCard:
     on_sale: bool = False
     sale_valid_till: str | None = None
     in_stock: bool = True
+    image: str | None = None
 
     @classmethod
-    def from_api(cls, data: dict[str, Any]) -> ProductCard:
-        """Build a :class:`ProductCard` from a product-card entry."""
+    def from_api(cls, data: dict[str, Any], cdn_url: str = "") -> ProductCard:
+        """Build a :class:`ProductCard` from a product-card entry.
+
+        ``cdn_url`` is the shop's image CDN, used to complete a relative image
+        path (see :func:`~rohlik_api.helpers.image_url`).
+        """
+        image = data.get("image")
+        image_path = image.get("path") if isinstance(image, dict) else image
         prices = data.get("prices") or {}
         sale_price = prices.get("salePrice")
         original_price = prices.get("originalPrice")
@@ -385,6 +410,199 @@ class ProductCard:
             # Default to in-stock when the status is absent, matching the field
             # default (in_stock=True) so hand-built and parsed cards agree.
             in_stock=stock.get("availabilityStatus", "AVAILABLE") == "AVAILABLE",
+            image=image_url(image_path or data.get("imgPath"), cdn_url),
+        )
+
+
+@dataclass(slots=True)
+class Product:
+    """One product by ID: name, current price, stock and picture.
+
+    Returned by :meth:`~rohlik_api.services.ProductService.get_product`.
+
+    Attributes:
+        id: Product ID.
+        name: Product name.
+        price: Current price in :attr:`currency`, or ``None`` if the shop sends
+            no product card.
+        currency: ISO 4217 currency code, or ``None``.
+        in_stock: Whether it can be ordered, or ``None`` if unknown.
+        image: Full URL of the product image, or ``None``.
+    """
+
+    id: int
+    name: str | None
+    price: float | None = None
+    currency: str | None = None
+    in_stock: bool | None = None
+    image: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Delivery slots
+# ---------------------------------------------------------------------------
+
+#: Slot ``type`` values of the timeslots endpoint and their window length.
+SLOT_TYPE_HOUR = "VIRTUAL"
+SLOT_TYPE_QUARTER = "ON_TIME"
+
+
+@dataclass(slots=True)
+class DeliverySlot:
+    """One bookable delivery window from the timeslots endpoint.
+
+    Parsed from the ``availabilityDays[].slots`` entries of
+    :meth:`~rohlik_api.services.DeliveryService.get_next_slots`. The shop lists
+    one-hour windows (type ``"VIRTUAL"``) and, per hour, four 15-minute windows
+    (type ``"ON_TIME"``, mostly for premium members).
+
+    Attributes:
+        id: Slot ID (``slotId``).
+        type: Raw slot type, e.g. ``"VIRTUAL"`` or ``"ON_TIME"``.
+        date: Delivery day as ``YYYY-MM-DD``.
+        day_label: The shop's label for the day, e.g. ``"Morgen"``.
+        since: Start of the window (aware), or None if the API sends no valid time.
+        till: End of the window (aware), or None.
+        window: The shop's display text, e.g. ``"11:00 – 12:00"``.
+        minutes: Length of the window in minutes (60 or 15 for known types).
+        free_percent: Remaining capacity in percent (0 = fully booked).
+        capacity_message: The shop's capacity text, e.g. ``"Frei"``.
+        price: Delivery fee for this window, in the shop's currency.
+        premium: True when the window is reserved for premium members.
+        eco: True for the shop's "eco" (bundled) windows.
+        reservable: True when the shop allows reserving this window.
+    """
+
+    id: int | None
+    type: str
+    date: str
+    day_label: str
+    since: datetime | None
+    till: datetime | None
+    window: str = ""
+    minutes: int = 60
+    free_percent: int = 0
+    capacity_message: str = ""
+    price: float = 0
+    premium: bool = False
+    eco: bool = False
+    reservable: bool = False
+
+    @property
+    def available(self) -> bool:
+        """True when the window still has free capacity."""
+        return self.free_percent > 0
+
+    @classmethod
+    def from_api(cls, data: dict[str, Any], date: str = "", day_label: str = "") -> DeliverySlot:
+        """Build a :class:`DeliverySlot` from one ``slots`` entry."""
+        interval = data.get("interval") or {}
+        capacity = data.get("timeSlotCapacityDTO") or {}
+        reservation = data.get("timeSlotReservationDTO") or {}
+        slot_type = data.get("type") or ""
+        try:
+            free = int(capacity.get("totalFreeCapacityPercent") or 0)
+        except (TypeError, ValueError):
+            free = 0
+        return cls(
+            id=data.get("slotId"),
+            type=slot_type,
+            date=date,
+            day_label=day_label,
+            since=parse_datetime(interval.get("since") or data.get("since")),
+            till=parse_datetime(interval.get("till") or data.get("till")),
+            window=data.get("timeWindow") or "",
+            minutes=15 if slot_type == SLOT_TYPE_QUARTER else 60,
+            free_percent=max(free, 0),
+            capacity_message=capacity.get("capacityMessage") or "",
+            price=data.get("price") or 0,
+            premium=bool(data.get("premium")),
+            eco=bool(data.get("eco")),
+            reservable=bool(reservation.get("enabled")),
+        )
+
+    @classmethod
+    def list_from_api(cls, payload: dict[str, Any] | None) -> list[DeliverySlot]:
+        """Parse every slot of a timeslots response, sorted by start time.
+
+        Accepts the full ``{status, messages, data}`` envelope or its ``data``
+        part. Returns an empty list for missing or malformed payloads.
+        """
+        if not isinstance(payload, dict):
+            return []
+        data = payload.get("data", payload)
+        days = data.get("availabilityDays") if isinstance(data, dict) else None
+        if not isinstance(days, list):
+            return []
+        slots: list[DeliverySlot] = []
+        for day in days:
+            if not isinstance(day, dict):
+                continue
+            by_hour = day.get("slots")
+            groups = by_hour.values() if isinstance(by_hour, dict) else by_hour or []
+            for group in groups:
+                for entry in group if isinstance(group, list) else []:
+                    if isinstance(entry, dict):
+                        slots.append(
+                            cls.from_api(entry, day.get("date") or "", day.get("label") or "")
+                        )
+
+        def instant(value: datetime | None) -> float:
+            return value.timestamp() if value else math.inf
+
+        slots.sort(key=lambda s: (instant(s.since), s.minutes != 60, instant(s.till)))
+        return slots
+
+
+# ---------------------------------------------------------------------------
+# Orders
+# ---------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class OrderItem:
+    """A single line item of an order (upcoming or delivered).
+
+    Parsed from an ``items`` entry of the order detail response
+    (``/api/v3/orders/{order_id}``).
+
+    Attributes:
+        id: Product ID of the line.
+        name: Product name.
+        quantity: Number of units ordered (the API's ``amount``).
+        price: Total price of the line, in :attr:`currency`.
+        unit_price: Price of one unit, in :attr:`currency`.
+        textual_amount: Textual packaging/amount, e.g. ``"1 l"``.
+        currency: ISO 4217 currency code of the prices, or an empty string if
+            the API omits it.
+        image: Full URL of the product image (from ``imgPath``; completed from
+            the product card by ``orders.get_items``), or ``None``.
+    """
+
+    id: int | None
+    name: str
+    quantity: int
+    price: float
+    unit_price: float
+    textual_amount: str = ""
+    currency: str = ""
+    image: str | None = None
+
+    @classmethod
+    def from_api(cls, data: dict[str, Any], cdn_url: str = "") -> OrderItem:
+        """Build an :class:`OrderItem` from an order detail ``items`` entry."""
+        prices = data.get("priceComposition") or {}
+        total = prices.get("total") or {}
+        unit = prices.get("unit") or {}
+        return cls(
+            id=data.get("id"),
+            name=data.get("name") or "",
+            quantity=data.get("amount", 1),
+            price=total.get("amount", 0),
+            unit_price=unit.get("amount", 0),
+            textual_amount=data.get("textualAmount") or "",
+            currency=total.get("currency") or "",
+            image=image_url(data.get("imgPath"), cdn_url),
         )
 
 
@@ -401,7 +619,7 @@ class RecipeSummary:
         id: Recipe ID. Use it with ``recipes.get_detail``.
         name: Recipe name.
         link: Relative web path to the recipe on rohlik.cz.
-        image: Relative path to the recipe image.
+        image: Full URL of the recipe image, or ``None``.
         is_favorite: Whether the recipe is marked as a favourite by the user.
         is_new: Whether the recipe is flagged as new.
         is_best_seller: Whether the recipe is flagged as a best seller.
@@ -416,13 +634,13 @@ class RecipeSummary:
     is_best_seller: bool = False
 
     @classmethod
-    def from_api(cls, data: dict[str, Any]) -> RecipeSummary:
+    def from_api(cls, data: dict[str, Any], cdn_url: str = "") -> RecipeSummary:
         """Build a :class:`RecipeSummary` from a meals entry."""
         return cls(
             id=data.get("id"),
             name=data.get("name"),
             link=data.get("link"),
-            image=data.get("image"),
+            image=image_url(data.get("image"), cdn_url),
             is_favorite=data.get("isFavorite", False),
             is_new=data.get("isNew", False),
             is_best_seller=data.get("isBestSeller", False),
@@ -443,11 +661,11 @@ class RecipeSearchResults:
     total_hits: int = 0
 
     @classmethod
-    def from_api(cls, payload: dict[str, Any]) -> RecipeSearchResults:
+    def from_api(cls, payload: dict[str, Any], cdn_url: str = "") -> RecipeSearchResults:
         """Build :class:`RecipeSearchResults` from a recipe search response."""
         data = payload.get("data", {})
         return cls(
-            recipes=[RecipeSummary.from_api(meal) for meal in data.get("meals", [])],
+            recipes=[RecipeSummary.from_api(meal, cdn_url) for meal in data.get("meals", [])],
             total_hits=data.get("totalHits", 0),
         )
 
@@ -463,7 +681,7 @@ class IngredientItem:
         ingredient_name: Textual amount and name, e.g. ``"2 větší mrkve"``.
         products_count: Number of purchasable products available for this
             ingredient.
-        image: Relative path to the ingredient image.
+        image: Full URL of the ingredient image, or ``None``.
     """
 
     name: str | None
@@ -473,14 +691,14 @@ class IngredientItem:
     image: str | None
 
     @classmethod
-    def from_api(cls, data: dict[str, Any]) -> IngredientItem:
+    def from_api(cls, data: dict[str, Any], cdn_url: str = "") -> IngredientItem:
         """Build an :class:`IngredientItem` from an ingredient entry."""
         return cls(
             name=data.get("name"),
             ingredient_id=data.get("ingredientId"),
             ingredient_name=data.get("ingredientName"),
             products_count=data.get("productsCount"),
-            image=data.get("imgPath"),
+            image=image_url(data.get("imgPath"), cdn_url),
         )
 
 
@@ -499,12 +717,12 @@ class IngredientGroup:
     items: list[IngredientItem] = field(default_factory=list)
 
     @classmethod
-    def from_api(cls, data: dict[str, Any]) -> IngredientGroup:
+    def from_api(cls, data: dict[str, Any], cdn_url: str = "") -> IngredientGroup:
         """Build an :class:`IngredientGroup` from an ingredients entry."""
         return cls(
             name=data.get("name"),
             position=data.get("position"),
-            items=[IngredientItem.from_api(item) for item in data.get("items", [])],
+            items=[IngredientItem.from_api(item, cdn_url) for item in data.get("items", [])],
         )
 
 
@@ -574,7 +792,7 @@ class RecipeDetail:
             ("within an hour"). This is a display string, not a number.
         servings: Raw list of serving options, in the API's own shape (each
             entry typically has ``name`` and ``default``).
-        image: Relative path to the recipe image.
+        image: Full URL of the recipe image, or ``None``.
         author: The recipe's author.
         tips: Free-text tips for preparing the recipe.
         ingredients: Ingredients, grouped into named sections.
@@ -596,7 +814,7 @@ class RecipeDetail:
     link: str | None = None
 
     @classmethod
-    def from_api(cls, payload: dict[str, Any]) -> RecipeDetail:
+    def from_api(cls, payload: dict[str, Any], cdn_url: str = "") -> RecipeDetail:
         """Build a :class:`RecipeDetail` from a recipe detail response."""
         data = payload.get("data", {})
         author = data.get("author", {})
@@ -605,10 +823,12 @@ class RecipeDetail:
             name=data.get("name"),
             duration=data.get("duration"),
             servings=data.get("servings", []),
-            image=data.get("image", {}).get("path"),
+            image=image_url((data.get("image") or {}).get("path"), cdn_url),
             author=RecipeAuthor(name=author.get("name"), annotation=author.get("annotation")),
             tips=[tip.get("content") for tip in data.get("tips", [])],
-            ingredients=[IngredientGroup.from_api(group) for group in data.get("ingredients", [])],
+            ingredients=[
+                IngredientGroup.from_api(group, cdn_url) for group in data.get("ingredients", [])
+            ],
             directions=[
                 DirectionSection.from_api(section) for section in data.get("directions", [])
             ],
@@ -624,7 +844,7 @@ class IngredientProduct:
     Attributes:
         product_id: Product ID. Use it with ``cart.add_items``.
         name: Product name.
-        image: Relative path to the product image.
+        image: Full URL of the product image, or ``None``.
         price: Pre-formatted price string, e.g. ``"41.88 Kč"``.
         price_value: The raw numeric price (the ``full`` amount) behind
             :attr:`price`.
@@ -646,13 +866,13 @@ class IngredientProduct:
     is_favorite: bool = False
 
     @classmethod
-    def from_api(cls, data: dict[str, Any]) -> IngredientProduct:
+    def from_api(cls, data: dict[str, Any], cdn_url: str = "") -> IngredientProduct:
         """Build an :class:`IngredientProduct` from a product entry."""
         price_info = data.get("price", {})
         return cls(
             product_id=data.get("productId"),
             name=data.get("productName"),
-            image=data.get("imgPath"),
+            image=image_url(data.get("imgPath"), cdn_url),
             price=format_price(price_info),
             price_value=price_info.get("full"),
             unit=data.get("unit"),
@@ -678,11 +898,11 @@ class IngredientProductGroup:
     total_hits: int = 0
 
     @classmethod
-    def from_api(cls, data: dict[str, Any]) -> IngredientProductGroup:
+    def from_api(cls, data: dict[str, Any], cdn_url: str = "") -> IngredientProductGroup:
         """Build an :class:`IngredientProductGroup` from an ingredients entry."""
         return cls(
             ingredient_id=data.get("id"),
-            products=[IngredientProduct.from_api(p) for p in data.get("products", [])],
+            products=[IngredientProduct.from_api(p, cdn_url) for p in data.get("products", [])],
             total_hits=data.get("totalHits", 0),
         )
 
@@ -698,12 +918,12 @@ class IngredientProducts:
     ingredients: list[IngredientProductGroup] = field(default_factory=list)
 
     @classmethod
-    def from_api(cls, payload: dict[str, Any]) -> IngredientProducts:
+    def from_api(cls, payload: dict[str, Any], cdn_url: str = "") -> IngredientProducts:
         """Build :class:`IngredientProducts` from an ingredient products response."""
         data = payload.get("data", {})
         return cls(
             ingredients=[
-                IngredientProductGroup.from_api(ing) for ing in data.get("ingredients", [])
+                IngredientProductGroup.from_api(ing, cdn_url) for ing in data.get("ingredients", [])
             ]
         )
 
