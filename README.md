@@ -1,5 +1,17 @@
 # 🛒 Rohlik API Python Client
 
+> ## 🛑 Login no longer works (December 2026)
+>
+> Due to a change on Rohlik's side, **this library can no longer log in**. The
+> shops now require a browser security check (Cloudflare Turnstile) at login,
+> which this client cannot complete. `login()` fails with a `RohlikAPIError`
+> (HTTP 403, `turnstile.verification_failed`) even with correct credentials.
+>
+> This is confirmed on Rohlik.cz and Knuspr.de; assume the other shops are
+> affected too. There is currently no fix or workaround. Follow
+> [HA-RohlikCZ issue #125](https://github.com/dvejsada/HA-RohlikCZ/issues/125)
+> for updates.
+
 An async, fully typed Python client for the [Rohlik.cz](https://www.rohlik.cz)
 online grocery service and its sister shops [Knuspr.de](https://www.knuspr.de),
 [Gurkerl.at](https://www.gurkerl.at), [Kifli.hu](https://www.kifli.hu) and
