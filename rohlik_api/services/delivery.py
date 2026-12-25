@@ -92,12 +92,7 @@ class DeliveryService(BaseService):
             if aid is not None:
                 self._auth.address_id = aid
 
-        if uid is None and self._auth.uses_session_cookie is True:
-            # The user ID is only known from a login reply. The shop identifies
-            # the account by its session and accepts 0 here.
-            uid = 0
-
-        if uid is None or not aid:
+        if not uid or not aid:
             _LOGGER.warning("User ID or Address ID not available for timeslots request")
             return None
 

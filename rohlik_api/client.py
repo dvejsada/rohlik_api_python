@@ -290,7 +290,7 @@ class RohlikAPI:
         Returns:
             A dictionary containing delivery info, orders, cart contents,
             premium profile, announcements and more. With a session cookie,
-            ``login.data.user`` is None and the session is checked every time.
+            the session is checked every time.
 
         Raises:
             APIRequestFailedError: If the underlying requests fail.

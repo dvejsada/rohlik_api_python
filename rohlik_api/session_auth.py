@@ -63,9 +63,9 @@ class SessionAuthManager(AuthManager):
     """Uses an existing browser session instead of logging in.
 
     The shop never answers 401 for an expired session: it serves the same
-    endpoints with empty, anonymous data. So the session is verified by looking
-    for data that only a logged-in account has, on first use and again whenever
-    the last check is older than ``VERIFY_INTERVAL``.
+    endpoints with empty, anonymous data. So the session is verified by asking
+    which account it belongs to, on first use and again whenever the last check
+    is older than ``VERIFY_INTERVAL``.
 
     Args:
         http_client: The HTTP client instance to use for requests.
@@ -99,17 +99,12 @@ class SessionAuthManager(AuthManager):
         self._verify_lock = asyncio.Lock()
         self._reset_session()
 
-    @property
-    def uses_session_cookie(self) -> bool:
-        """Whether this is a session taken over from a browser."""
-        return True
-
     async def login(self) -> dict[str, Any]:
         """Verify the session. No login request is ever sent.
 
         Returns:
-            dict: A reply shaped like the login response. ``data.user`` is
-            always None, because the shop reports the user only when logging in.
+            dict: The account behind the session, in the shape of the login
+            response (``data.user``, ``data.address``).
 
         Raises:
             SessionExpiredError: If the session is not (or no longer) logged in.
@@ -128,25 +123,23 @@ class SessionAuthManager(AuthManager):
             if not self._is_logged_in:
                 self._install_cookie()
 
-            address_id, logged_in = await self._probe()
-            if not logged_in:
+            reply = await self._fetch_account()
+            data = reply["data"]
+            user_id = (data.get("user") or {}).get("id")
+            if user_id is None:
                 self._reset_session()
                 raise SessionExpiredError(
                     "The session is not logged in. Log in to the shop in a browser "
                     "and provide the new session cookie."
                 )
 
-            if address_id is not None:
-                self._address_id = address_id
+            self._user_id = user_id
+            # Keep an address resolved from the address list if there is none here.
+            self._address_id = (data.get("address") or {}).get("id") or self._address_id
             self._is_logged_in = True
             self._verified_at = self._clock()
-            address = {"id": self._address_id} if self._address_id is not None else None
-            self._login_response = {
-                "status": 200,
-                "messages": [],
-                "data": {"user": None, "address": address},
-            }
-            return self._login_response
+            self._login_response = reply
+            return reply
 
     async def ensure_logged_in(self) -> None:
         """Verify the session unless that was done recently."""
@@ -189,41 +182,14 @@ class SessionAuthManager(AuthManager):
         cookies[self._cookie.key] = self._cookie
         self._http.session.cookie_jar.update_cookies(cookies, self._url)
 
-    async def _probe(self) -> tuple[int | None, bool]:
-        """Look for data that only a logged-in account has.
-
-        Nearly every account has a saved address, so this usually takes one
-        request. An account with no address, no past order and no reusable-bags
-        record cannot be told apart from an anonymous session.
-
-        Returns:
-            The delivery address ID, if there is one, and whether the session
-            is logged in.
-        """
-        reply = await self._get(Endpoints.DELIVERY_ADDRESS_LIST)
-        entries = reply.get("data") if isinstance(reply, dict) else None
-        if isinstance(entries, list) and entries:
-            addresses = [
-                entry["address"]
-                for entry in entries
-                if isinstance(entry, dict) and isinstance(entry.get("address"), dict)
-            ]
-            addresses.sort(key=lambda address: not address.get("isDeliveredTo"))
-            ids = [address["id"] for address in addresses if address.get("id") is not None]
-            return (ids[0] if ids else None), True
-
-        orders = await self._get(Endpoints.LAST_ORDER)
-        if isinstance(orders, list) and orders:
-            return None, True
-
-        bags = await self._get(Endpoints.BAGS)
-        return None, isinstance(bags, dict) and bags.get("editable") is True
-
-    async def _get(self, endpoint: str) -> Any:
-        """Fetch JSON; a failure must never look like an expired session."""
+    async def _fetch_account(self) -> dict[str, Any]:
+        """Fetch the account; a failure must never look like an expired session."""
         try:
-            response = await self._http.get(endpoint)
+            response = await self._http.get(Endpoints.USER)
             response.raise_for_status()
-            return response.json()
+            reply = response.json()
         except _CHECK_ERRORS as err:
             raise APIRequestFailedError(f"Could not check the session: {err}") from err
+        if not isinstance(reply, dict) or not isinstance(reply.get("data"), dict):
+            raise APIRequestFailedError("Could not check the session: unexpected reply")
+        return reply

@@ -48,11 +48,6 @@ class AuthManager:
         return self._is_logged_in
 
     @property
-    def uses_session_cookie(self) -> bool:
-        """Whether a browser session is used instead of email and password."""
-        return False
-
-    @property
     def user_id(self) -> int | None:
         """Get the current user ID."""
         return self._user_id

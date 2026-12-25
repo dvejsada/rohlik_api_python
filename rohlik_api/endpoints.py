@@ -14,6 +14,9 @@ class Endpoints:
     LOGIN = "/services/frontend-service/login"
     LOGOUT = "/services/frontend-service/logout"
 
+    # Account behind the current session, in the shape of the login reply
+    USER = "/services/frontend-service/user"
+
     # Cart
     CART = "/services/frontend-service/v2/cart"
 

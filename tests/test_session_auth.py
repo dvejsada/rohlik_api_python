@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
 import pytest
@@ -19,10 +20,8 @@ from rohlik_api import (
 from rohlik_api.session_auth import VERIFY_INTERVAL, parse_session_cookie
 
 COOKIE = "S3cretSessionValue"
-ADDRESSES = [
-    {"address": {"id": 1, "isDeliveredTo": False}},
-    {"address": {"id": 2, "isDeliveredTo": True}},
-]
+ACCOUNT = {"user": {"id": 7, "name": "Test User"}, "address": {"id": 2}}
+ANONYMOUS = {"user": None, "address": None, "isAuthenticated": False}
 
 
 class Shop:
@@ -30,9 +29,7 @@ class Shop:
 
     def __init__(self):
         self.valid = {COOKIE}
-        self.addresses = ADDRESSES
-        self.orders = []
-        self.bags_editable = False
+        self.account = ACCOUNT
         self.fail_status = None
         self.requests = []
 
@@ -43,12 +40,11 @@ class Shop:
             return web.json_response({"status": self.fail_status}, status=self.fail_status)
         logged_in = sent in self.valid
         path = request.path
-        if path == Endpoints.DELIVERY_ADDRESS_LIST:
-            body = {"status": 200, "messages": [], "data": self.addresses if logged_in else []}
-        elif path == "/api/v3/orders/delivered":
-            body = self.orders if logged_in else []
-        elif path == Endpoints.BAGS:
-            body = {"current": 0, "editable": logged_in and self.bags_editable}
+        if path == Endpoints.USER:
+            data = self.account if logged_in else ANONYMOUS
+            body = {"status": 200, "messages": None, "data": data}
+        elif path == Endpoints.DELIVERY_ADDRESS_LIST:
+            body = {"status": 200, "data": [{"address": {"id": 3, "isDeliveredTo": True}}]}
         elif path == Endpoints.CART:
             body = {"status": 200, "data": {"totalPrice": 10, "items": {}}}
         else:
@@ -149,7 +145,7 @@ class TestClient:
         async with client:
             assert client.is_logged_in
             assert client.address_id == 2
-            assert client.user_id is None
+            assert client.user_id == 7
             await client.cart.get_content()
         assert Endpoints.LOGIN not in [path for _, path, _ in shop.requests]
         assert {sent for _, _, sent in shop.requests} == {COOKIE}
@@ -176,11 +172,10 @@ class TestClient:
 
     async def test_get_data(self, shop, client):
         data = await client.get_data()
-        assert data["login"]["data"] == {"user": None, "address": {"id": 2}}
+        assert data["login"]["data"] == ACCOUNT
         assert data["cart"].total_price == 10
-        # The slots request works without knowing the user's ID.
         query = data["next_delivery_slot"]["data"]["query"]
-        assert (query["userId"], query["addressId"]) == ("0", "2")
+        assert (query["userId"], query["addressId"]) == ("7", "2")
 
     async def test_cookie_is_not_logged(self, shop, client, caplog):
         caplog.set_level(logging.DEBUG)
@@ -202,17 +197,22 @@ class TestLoggedInCheck:
         assert issubclass(SessionExpiredError, InvalidCredentialsError)
 
     async def test_account_without_address(self, shop, client):
-        shop.addresses = []
-        shop.orders = [{"id": 5}]
+        """The address then comes from the address list and is kept."""
+        shop.account = {**ACCOUNT, "address": None}
         await client.login()
         assert client.is_logged_in
         assert client.address_id is None
-
-    async def test_account_with_bags_only(self, shop, client):
-        shop.addresses = []
-        shop.bags_editable = True
+        await client.delivery.get_next_slots()
         await client.login()
-        assert client.is_logged_in
+        assert client.address_id == 3
+
+    @pytest.mark.parametrize("reply", [[], {"status": 200}, {"status": 200, "data": None}])
+    async def test_unexpected_reply_is_not_an_expired_session(self, client, monkeypatch, reply):
+        response = MagicMock()
+        response.json.return_value = reply
+        monkeypatch.setattr(client._http, "get", AsyncMock(return_value=response))
+        with pytest.raises(APIRequestFailedError):
+            await client.login()
 
     @pytest.mark.parametrize("status", [403, 429, 500])
     async def test_failed_check_is_not_an_expired_session(self, shop, client, status):
@@ -248,7 +248,7 @@ class TestExpiry:
         await client.cart.get_content()
         advance(client, VERIFY_INTERVAL - 10)
         await client.cart.get_content()
-        assert shop.count(Endpoints.DELIVERY_ADDRESS_LIST) == 1
+        assert shop.count(Endpoints.USER) == 1
 
         shop.valid.clear()
         advance(client, 20)
@@ -257,4 +257,4 @@ class TestExpiry:
 
     async def test_parallel_calls_share_one_check(self, shop, client):
         await asyncio.gather(*(client.cart.get_content() for _ in range(5)))
-        assert shop.count(Endpoints.DELIVERY_ADDRESS_LIST) == 1
+        assert shop.count(Endpoints.USER) == 1

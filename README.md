@@ -167,10 +167,7 @@ from the developer tools (Application or Storage → Cookies). Close the window
   `get_data()` and otherwise at most every 5 minutes, and raises
   `SessionExpiredError` (a subclass of `InvalidCredentialsError`). You then need a
   new cookie.
-- The user's ID and name are only known from a login, so `client.user_id` is `None`
-  and `get_data()["login"]["data"]["user"]` is `None`.
-- An account with no saved address, no past order and no reusable bags record cannot
-  be recognised as logged in.
+- `client.user_id` and `get_data()["login"]` are filled in as after a normal login.
 - Only reading was tested with a real session, and only on Rohlík.cz.
 
 ## Typed models
