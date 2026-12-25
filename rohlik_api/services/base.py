@@ -37,9 +37,9 @@ class BaseService:
         # Image CDN of the shop, used to complete relative ``imgPath`` values.
         self._cdn_url = cdn_url_for(base_url) if isinstance(base_url, str) and base_url else ""
 
-    async def _ensure_logged_in(self) -> None:
+    async def _ensure_logged_in(self, max_age: float | None = None) -> None:
         """Ensure the client is logged in before making requests."""
-        await self._auth.ensure_logged_in()
+        await self._auth.ensure_logged_in(max_age)
 
     async def _fetch_endpoint(
         self,

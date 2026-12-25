@@ -8,7 +8,13 @@ Sezamo.ro); see :data:`SITES`.
 from .auth import AuthManager
 from .client import RohlikAPI
 from .endpoints import BASE_URL, Endpoints
-from .errors import APIRequestFailedError, InvalidCredentialsError, RohlikAPIError
+from .errors import (
+    APIRequestFailedError,
+    InvalidCredentialsError,
+    LoginBlockedError,
+    RohlikAPIError,
+    SessionExpiredError,
+)
 from .helpers import cdn_url_for, format_price, image_url, mask_data, parse_datetime
 from .http_client import HttpClient
 from .models import (
@@ -49,7 +55,7 @@ from .models import (
 )
 from .sites import SITES, Site
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 __all__ = [
     # Main client (facade)
     "RohlikAPI",
@@ -59,6 +65,8 @@ __all__ = [
     # Errors
     "RohlikAPIError",
     "InvalidCredentialsError",
+    "SessionExpiredError",
+    "LoginBlockedError",
     "APIRequestFailedError",
     # Models
     "Cart",

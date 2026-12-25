@@ -6,7 +6,12 @@ import logging
 from typing import Any
 
 from .endpoints import Endpoints
-from .errors import APIRequestFailedError, InvalidCredentialsError, RohlikAPIError
+from .errors import (
+    APIRequestFailedError,
+    InvalidCredentialsError,
+    LoginBlockedError,
+    RohlikAPIError,
+)
 from .helpers import mask_data
 from .http_client import HTTP_ERRORS, HttpClient
 
@@ -78,6 +83,7 @@ class AuthManager:
 
         Raises:
             InvalidCredentialsError: If credentials are invalid
+            LoginBlockedError: If the shop refuses the login (HTTP 403)
             APIRequestFailedError: If the login request fails
         """
         if self._is_logged_in:
@@ -88,7 +94,14 @@ class AuthManager:
 
         try:
             response = await self._http.post(Endpoints.LOGIN, json=login_data)
-            login_response: dict[str, Any] = response.json()
+            try:
+                login_response: dict[str, Any] = response.json()
+            except ValueError as err:
+                # Not the API's own answer, e.g. an HTML page of the bot protection.
+                # That may be temporary, so it is not a LoginBlockedError.
+                raise RohlikAPIError(
+                    f"Unexpected reply to the login (HTTP {response.status})"
+                ) from err
 
             if login_response.get("status") != 200:
                 messages = login_response.get("messages", [])
@@ -102,6 +115,8 @@ class AuthManager:
                 error_msg = (
                     messages[0].get("content", "Unknown error") if messages else "Unknown error"
                 )
+                if login_response.get("status") == 403:
+                    raise LoginBlockedError(f"The shop refused the login: {error_msg}")
                 raise RohlikAPIError(f"Unknown error occurred during login: {error_msg}")
 
             self._is_logged_in = True
@@ -153,8 +168,13 @@ class AuthManager:
                 f"and try again: {err}"
             ) from err
 
-    async def ensure_logged_in(self) -> None:
-        """Ensure the client is logged in, login if not."""
+    async def ensure_logged_in(self, max_age: float | None = None) -> None:
+        """Ensure the client is logged in, login if not.
+
+        Args:
+            max_age: How old the last check of a browser session may be, in
+                seconds. Has no effect on a password login.
+        """
         if not self._is_logged_in:
             await self.login()
 

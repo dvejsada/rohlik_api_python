@@ -11,6 +11,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
+#: Name of the session cookie in most shops, and its prefix in the others.
+DEFAULT_SESSION_COOKIE: Final = "PHPSESSION"
+
 
 @dataclass(frozen=True, slots=True)
 class Site:
@@ -27,6 +30,7 @@ class Site:
             :func:`~rohlik_api.image_url`. The Rohlík.cz and Gurkerl.at hosts
             are taken from image URLs the API returns; the others follow the
             same ``cdn.<shop domain>`` pattern and are not yet verified.
+        session_cookie: Name of the cookie that holds the shop's login session.
     """
 
     code: str
@@ -35,6 +39,7 @@ class Site:
     currency: str
     timezone: str
     cdn_url: str = ""
+    session_cookie: str = DEFAULT_SESSION_COOKIE
 
 
 SITES: Final[dict[str, Site]] = {
@@ -55,6 +60,7 @@ SITES: Final[dict[str, Site]] = {
             "EUR",
             "Europe/Berlin",
             "https://cdn.knuspr.de",
+            "PHPSESSION_de-production",
         ),
         Site(
             "at",
@@ -71,6 +77,7 @@ SITES: Final[dict[str, Site]] = {
             "HUF",
             "Europe/Budapest",
             "https://cdn.kifli.hu",
+            "PHPSESSION_prod",
         ),
         Site(
             "ro",
