@@ -9,8 +9,8 @@
 >
 > This is confirmed on Rohlik.cz and Knuspr.de; assume the other shops are
 > affected too. There is currently no fix for the login itself. As an
-> experiment, the client can use [a session from your browser](#using-a-browser-session-experimental)
-> instead. Follow
+> experimental alternative, the client can also use
+> [a session from your browser](#using-a-browser-session-experimental). Follow
 > [HA-RohlikCZ issue #125](https://github.com/dvejsada/HA-RohlikCZ/issues/125)
 > for updates.
 
@@ -136,8 +136,9 @@ The client authenticates with your normal shop account **email and password**.
 
 ### Using a browser session (experimental)
 
-Instead of logging in, the client can use a session you opened yourself in a
-browser:
+Email and password remain the standard way to sign in, and nothing changes for
+code that uses them. As an **alternative**, the client can use a session you opened
+yourself in a browser:
 
 ```python
 client = RohlikAPI.from_session_cookie(
