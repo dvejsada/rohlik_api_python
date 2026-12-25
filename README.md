@@ -4,7 +4,7 @@
 >
 > Due to a change on Rohlik's side, **this library can no longer log in**. The
 > shops now require a browser security check (Cloudflare Turnstile) at login,
-> which this client cannot complete. `login()` fails with a `RohlikAPIError`
+> which this client cannot complete. `login()` fails with a `LoginBlockedError`
 > (HTTP 403, `turnstile.verification_failed`) even with correct credentials.
 >
 > This is confirmed on Rohlik.cz and Knuspr.de; assume the other shops are
@@ -479,7 +479,8 @@ except APIRequestFailedError as err:
 
 - **Critical / mutating operations** (login, `cart.get_content`, `cart.delete_item`,
   `account.get_shopping_list`) **raise** `APIRequestFailedError` on failure.
-  Login raises `InvalidCredentialsError` for a wrong email or password, and
+  Login raises `InvalidCredentialsError` for a wrong email or password,
+  `LoginBlockedError` if the shop refuses the login itself (HTTP 403), and
   `RohlikAPIError` for any other status the shop reports. With a session cookie,
   any call can raise `SessionExpiredError`.
 - **Read / optional fetches** (most `orders`, `delivery`, `account`, `products`,

@@ -11,6 +11,7 @@ from .endpoints import BASE_URL, Endpoints
 from .errors import (
     APIRequestFailedError,
     InvalidCredentialsError,
+    LoginBlockedError,
     RohlikAPIError,
     SessionExpiredError,
 )
@@ -65,6 +66,7 @@ __all__ = [
     "RohlikAPIError",
     "InvalidCredentialsError",
     "SessionExpiredError",
+    "LoginBlockedError",
     "APIRequestFailedError",
     # Models
     "Cart",

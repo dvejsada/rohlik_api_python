@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from rohlik_api.auth import AuthManager
+from rohlik_api.errors import InvalidCredentialsError, LoginBlockedError, RohlikAPIError
 from rohlik_api.http_client import HttpClient
 
 
@@ -147,3 +148,31 @@ class TestAuthManagerSession:
         assert auth.user_id == 9
         assert auth.address_id == 8
         assert http.post.call_count == 2
+
+
+class TestLoginErrors:
+    """Tests for telling the shop's refusals apart."""
+
+    @staticmethod
+    def _auth(response):
+        http = MagicMock(spec=HttpClient)
+        http.post = AsyncMock(return_value=response)
+        return AuthManager(http, "user@example.com", "password123")
+
+    async def test_security_check_raises_login_blocked(self):
+        """The reply observed since the shops added Turnstile."""
+        message = {"content": "Check failed", "messageCode": "turnstile.verification_failed"}
+        auth = self._auth(_response({"status": 403, "messages": [message]}))
+        with pytest.raises(LoginBlockedError, match="Check failed") as err:
+            await auth.login()
+        assert not isinstance(err.value, InvalidCredentialsError)
+        assert auth.is_logged_in is False
+
+    @pytest.mark.parametrize(("status", "error"), [(403, LoginBlockedError), (502, RohlikAPIError)])
+    async def test_reply_that_is_not_json(self, status, error):
+        """An HTML error page raises a library error, not a JSON one."""
+        response = MagicMock(status=status)
+        response.json.side_effect = ValueError("not JSON")
+        with pytest.raises(RohlikAPIError, match=f"HTTP {status}") as err:
+            await self._auth(response).login()
+        assert type(err.value) is error

@@ -17,5 +17,13 @@ class SessionExpiredError(InvalidCredentialsError):
     """
 
 
+class LoginBlockedError(RohlikAPIError):
+    """Raised when the shop refuses the login itself (HTTP 403).
+
+    Since December 2026 the shops require a browser security check at login. This
+    says nothing about the credentials, and trying again does not help.
+    """
+
+
 class APIRequestFailedError(RohlikAPIError):
     """Raised when an API request fails (network or HTTP error)."""
