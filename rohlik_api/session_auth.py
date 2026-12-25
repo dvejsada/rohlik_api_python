@@ -141,23 +141,32 @@ class SessionAuthManager(AuthManager):
             self._login_response = reply
             return reply
 
-    async def ensure_logged_in(self) -> None:
-        """Verify the session unless that was done recently."""
+    async def ensure_logged_in(self, max_age: float | None = None) -> None:
+        """Verify the session unless that was done in the last ``max_age`` seconds.
+
+        The default is ``VERIFY_INTERVAL``.
+        """
+        if max_age is None:
+            max_age = VERIFY_INTERVAL
         if (
             not self._is_logged_in
             or self._verified_at is None
-            or self._clock() - self._verified_at >= VERIFY_INTERVAL
+            or self._clock() - self._verified_at >= max_age
         ):
             await self.login()
 
     async def relogin(self) -> dict[str, Any]:
-        """A rejected session cannot be renewed without the user.
+        """Check the session after a request was answered with HTTP 401.
+
+        One endpoint may refuse a request while the session is fine, so only the
+        account check decides whether it has ended.
 
         Raises:
-            SessionExpiredError: Always.
+            SessionExpiredError: If the session is no longer logged in.
+            APIRequestFailedError: If the session could not be checked.
         """
-        self._reset_session()
-        raise SessionExpiredError("The shop rejected the session (HTTP 401).")
+        self._verified_at = None
+        return await self.login()
 
     async def logout(self) -> None:
         """Forget the session locally, leaving it logged in at the shop.
@@ -186,6 +195,9 @@ class SessionAuthManager(AuthManager):
         """Fetch the account; a failure must never look like an expired session."""
         try:
             response = await self._http.get(Endpoints.USER)
+            if response.status == 401:
+                self._reset_session()
+                raise SessionExpiredError("The shop rejected the session (HTTP 401).")
             response.raise_for_status()
             reply = response.json()
         except _CHECK_ERRORS as err:

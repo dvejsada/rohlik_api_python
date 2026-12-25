@@ -17,6 +17,7 @@ from rohlik_api import (
     RohlikAPI,
     SessionExpiredError,
 )
+from rohlik_api.services.cart import _CHANGE_MAX_AGE
 from rohlik_api.session_auth import VERIFY_INTERVAL, parse_session_cookie
 
 COOKIE = "S3cretSessionValue"
@@ -31,6 +32,7 @@ class Shop:
         self.valid = {COOKIE}
         self.account = ACCOUNT
         self.fail_status = None
+        self.refuse = set()
         self.requests = []
 
     async def handle(self, request):
@@ -40,6 +42,8 @@ class Shop:
             return web.json_response({"status": self.fail_status}, status=self.fail_status)
         logged_in = sent in self.valid
         path = request.path
+        if path in self.refuse:
+            return web.json_response({"status": 401}, status=401)
         if path == Endpoints.USER:
             data = self.account if logged_in else ANONYMOUS
             body = {"status": 200, "messages": None, "data": data}
@@ -254,6 +258,41 @@ class TestExpiry:
         advance(client, 20)
         with pytest.raises(SessionExpiredError):
             await client.cart.get_content()
+
+    async def test_one_refused_endpoint_does_not_end_the_session(self, shop, client):
+        """A 401 on an optional endpoint costs a check, like a password login."""
+        shop.refuse = {Endpoints.PREMIUM_PROFILE}
+        data = await client.get_data()
+        assert data["premium_profile"] is None
+        assert data["cart"] is not None
+        assert client.is_logged_in
+        assert shop.count(Endpoints.USER) == 2
+
+    async def test_401_on_an_ended_session(self, shop, client):
+        await client.login()
+        shop.valid.clear()
+        shop.refuse = {Endpoints.CART}
+        with pytest.raises(SessionExpiredError):
+            await client.cart.get_content()
+        assert not client.is_logged_in
+
+    @pytest.mark.parametrize("change", ["add", "delete"])
+    async def test_cart_change_never_uses_an_ended_session(self, shop, client, change):
+        """The shop would accept it and change an anonymous cart."""
+        await client.cart.get_content()
+        shop.valid.clear()
+        advance(client, _CHANGE_MAX_AGE + 1)
+        with pytest.raises(SessionExpiredError):
+            if change == "add":
+                await client.cart.add_items([{"product_id": 1, "quantity": 1}])
+            else:
+                await client.cart.delete_item("1")
+        assert {method for method, _, _ in shop.requests} == {"GET"}
+
+    async def test_cart_changes_in_a_row_share_one_check(self, shop, client):
+        for item in ("1", "2", "3"):
+            await client.cart.delete_item(item)
+        assert shop.count(Endpoints.USER) == 1
 
     async def test_parallel_calls_share_one_check(self, shop, client):
         await asyncio.gather(*(client.cart.get_content() for _ in range(5)))

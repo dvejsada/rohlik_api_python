@@ -13,6 +13,11 @@ from .base import BaseService
 
 _LOGGER = logging.getLogger(__name__)
 
+# How old the last check of a browser session may be before a cart change, in
+# seconds. The shop accepts changes from an ended session without an error, but
+# they go to an anonymous cart.
+_CHANGE_MAX_AGE = 10.0
+
 
 class CartService(BaseService):
     """Service for shopping cart operations."""
@@ -46,7 +51,7 @@ class CartService(BaseService):
         Returns:
             The list of product IDs that were successfully added.
         """
-        await self._ensure_logged_in()
+        await self._ensure_logged_in(max_age=_CHANGE_MAX_AGE)
 
         added_products: list[int] = []
 
@@ -78,7 +83,7 @@ class CartService(BaseService):
         Raises:
             APIRequestFailedError: If the deletion fails.
         """
-        await self._ensure_logged_in()
+        await self._ensure_logged_in(max_age=_CHANGE_MAX_AGE)
 
         try:
             response = await self._http.delete(

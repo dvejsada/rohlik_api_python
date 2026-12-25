@@ -168,11 +168,11 @@ class TestLoginErrors:
         assert not isinstance(err.value, InvalidCredentialsError)
         assert auth.is_logged_in is False
 
-    @pytest.mark.parametrize(("status", "error"), [(403, LoginBlockedError), (502, RohlikAPIError)])
-    async def test_reply_that_is_not_json(self, status, error):
-        """An HTML error page raises a library error, not a JSON one."""
+    @pytest.mark.parametrize("status", [403, 502])
+    async def test_reply_that_is_not_json(self, status):
+        """An HTML error page may be temporary, so it is no LoginBlockedError."""
         response = MagicMock(status=status)
         response.json.side_effect = ValueError("not JSON")
         with pytest.raises(RohlikAPIError, match=f"HTTP {status}") as err:
             await self._auth(response).login()
-        assert type(err.value) is error
+        assert type(err.value) is RohlikAPIError

@@ -98,10 +98,10 @@ class AuthManager:
                 login_response: dict[str, Any] = response.json()
             except ValueError as err:
                 # Not the API's own answer, e.g. an HTML page of the bot protection.
-                message = f"Unexpected reply to the login (HTTP {response.status})"
-                if response.status == 403:
-                    raise LoginBlockedError(message) from err
-                raise RohlikAPIError(message) from err
+                # That may be temporary, so it is not a LoginBlockedError.
+                raise RohlikAPIError(
+                    f"Unexpected reply to the login (HTTP {response.status})"
+                ) from err
 
             if login_response.get("status") != 200:
                 messages = login_response.get("messages", [])
@@ -168,8 +168,13 @@ class AuthManager:
                 f"and try again: {err}"
             ) from err
 
-    async def ensure_logged_in(self) -> None:
-        """Ensure the client is logged in, login if not."""
+    async def ensure_logged_in(self, max_age: float | None = None) -> None:
+        """Ensure the client is logged in, login if not.
+
+        Args:
+            max_age: How old the last check of a browser session may be, in
+                seconds. Has no effect on a password login.
+        """
         if not self._is_logged_in:
             await self.login()
 

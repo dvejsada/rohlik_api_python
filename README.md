@@ -164,7 +164,8 @@ from the developer tools (Application or Storage → Cookies). Close the window
 - The client never logs in or out. How long a session lasts is not known yet.
 - When the session ends, the shop does not report an error, it answers with empty
   data. The client therefore checks the session on first use, before every
-  `get_data()` and otherwise at most every 5 minutes, and raises
+  `get_data()`, before cart changes (unless checked in the last 10 seconds) and
+  otherwise at most every 5 minutes, and raises
   `SessionExpiredError` (a subclass of `InvalidCredentialsError`). You then need a
   new cookie.
 - `client.user_id` and `get_data()["login"]` are filled in as after a normal login.
@@ -480,7 +481,7 @@ except APIRequestFailedError as err:
 - **Critical / mutating operations** (login, `cart.get_content`, `cart.delete_item`,
   `account.get_shopping_list`) **raise** `APIRequestFailedError` on failure.
   Login raises `InvalidCredentialsError` for a wrong email or password,
-  `LoginBlockedError` if the shop refuses the login itself (HTTP 403), and
+  `LoginBlockedError` if the shop's API refuses the login itself (status 403), and
   `RohlikAPIError` for any other status the shop reports. With a session cookie,
   any call can raise `SessionExpiredError`.
 - **Read / optional fetches** (most `orders`, `delivery`, `account`, `products`,

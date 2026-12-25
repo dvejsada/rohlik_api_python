@@ -67,14 +67,15 @@ class HttpClient:
         session: Optional externally managed aiohttp session to reuse.
         on_unauthorized: Optional async callback invoked when a request returns
             HTTP 401 (an expired session). After it runs, the request is retried
-            once. Login/logout requests are exempt to avoid recursion.
+            once. Login, logout and user requests are exempt to avoid recursion.
     """
 
     DEFAULT_USER_AGENT = f"rohlik-api-python/{_VERSION}"
 
-    # Endpoints that must never trigger the re-auth retry (the callback logs in
-    # via the login endpoint, so retrying it would recurse).
-    _NO_REAUTH_ENDPOINTS = (Endpoints.LOGIN, Endpoints.LOGOUT)
+    # Endpoints that must never trigger the re-auth retry (the callback uses the
+    # login endpoint, or the user endpoint for a browser session, so retrying
+    # them would recurse).
+    _NO_REAUTH_ENDPOINTS = (Endpoints.LOGIN, Endpoints.LOGOUT, Endpoints.USER)
 
     def __init__(
         self,
