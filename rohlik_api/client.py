@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from types import TracebackType
 from typing import Any
 
@@ -20,6 +21,7 @@ from .services import (
     ProductService,
     RecipeService,
 )
+from .session_auth import SessionAuthManager
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -73,8 +75,72 @@ class RohlikAPI:
         auto_login: bool = True,
         session: aiohttp.ClientSession | None = None,
     ) -> None:
-        # Credential validation is owned by AuthManager (constructed below),
-        # which raises ValueError on empty username/password.
+        # Credential validation is owned by AuthManager, which raises ValueError
+        # on empty username/password.
+        self._setup(
+            lambda http: AuthManager(http_client=http, username=username, password=password),
+            base_url=base_url,
+            timeout=timeout,
+            headers=headers,
+            auto_login=auto_login,
+            session=session,
+        )
+
+    @classmethod
+    def from_session_cookie(
+        cls,
+        cookie: str,
+        base_url: str = BASE_URL,
+        timeout: float = 30.0,
+        headers: dict[str, str] | None = None,
+        auto_login: bool = True,
+        session: aiohttp.ClientSession | None = None,
+    ) -> RohlikAPI:
+        """Create a client that uses an existing browser session (experimental).
+
+        The user logs in to the shop in a browser and copies the session cookie
+        (:attr:`Site.session_cookie`). The client never logs in or out, so the
+        session lasts until the shop ends it. Then :class:`SessionExpiredError`
+        is raised and a new cookie is needed.
+
+        The cookie gives full access to the account: store it like a password.
+
+        Args:
+            cookie: The cookie value, a ``name=value`` pair or a whole
+                ``Cookie`` header.
+            base_url: Base URL of the shop the cookie belongs to.
+            timeout: Request timeout in seconds.
+            headers: Optional custom headers to include in all requests.
+            auto_login: If True (default), check the session when used as a
+                context manager.
+            session: Optional externally managed aiohttp session. It needs a
+                cookie jar of its own, not shared with another account.
+
+        Raises:
+            ValueError: If ``cookie`` contains no usable session cookie.
+        """
+        client = cls.__new__(cls)
+        client._setup(
+            lambda http: SessionAuthManager(http, cookie),
+            base_url=base_url,
+            timeout=timeout,
+            headers=headers,
+            auto_login=auto_login,
+            session=session,
+        )
+        return client
+
+    def _setup(
+        self,
+        create_auth: Callable[[HttpClient], AuthManager],
+        *,
+        base_url: str,
+        timeout: float,
+        headers: dict[str, str] | None,
+        auto_login: bool,
+        session: aiohttp.ClientSession | None,
+    ) -> None:
+        """Build the HTTP client, the auth manager and the services."""
         self._auto_login = auto_login
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
@@ -88,11 +154,7 @@ class RohlikAPI:
         )
 
         # Initialize auth manager
-        self._auth = AuthManager(
-            http_client=self._http,
-            username=username,
-            password=password,
-        )
+        self._auth = create_auth(self._http)
 
         # Wire up transparent re-authentication: when any request hits HTTP 401
         # (expired session), the HTTP client re-logs in and retries once.
@@ -206,7 +268,10 @@ class RohlikAPI:
         await self.close()
 
     async def close(self) -> None:
-        """Close the HTTP client and release resources. Logs out if logged in."""
+        """Close the HTTP client and release resources. Logs out if logged in.
+
+        A client made by :meth:`from_session_cookie` leaves the session logged in.
+        """
         if self._auth.is_logged_in:
             try:
                 await self._auth.logout()
@@ -224,10 +289,12 @@ class RohlikAPI:
 
         Returns:
             A dictionary containing delivery info, orders, cart contents,
-            premium profile, announcements and more.
+            premium profile, announcements and more. With a session cookie,
+            ``login.data.user`` is None and the session is checked every time.
 
         Raises:
             APIRequestFailedError: If the underlying requests fail.
+            SessionExpiredError: If the session cookie is no longer logged in.
         """
         result: dict[str, Any] = {}
 

@@ -9,5 +9,13 @@ class InvalidCredentialsError(RohlikAPIError):
     """Raised when login credentials are invalid."""
 
 
+class SessionExpiredError(InvalidCredentialsError):
+    """Raised when a session cookie is not (or no longer) logged in.
+
+    Only the user can fix this, by logging in to the shop in a browser again and
+    providing the new cookie.
+    """
+
+
 class APIRequestFailedError(RohlikAPIError):
     """Raised when an API request fails (network or HTTP error)."""

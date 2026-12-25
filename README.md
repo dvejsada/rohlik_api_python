@@ -8,7 +8,9 @@
 > (HTTP 403, `turnstile.verification_failed`) even with correct credentials.
 >
 > This is confirmed on Rohlik.cz and Knuspr.de; assume the other shops are
-> affected too. There is currently no fix or workaround. Follow
+> affected too. There is currently no fix for the login itself. As an
+> experiment, the client can use [a session from your browser](#using-a-browser-session-experimental)
+> instead. Follow
 > [HA-RohlikCZ issue #125](https://github.com/dvejsada/HA-RohlikCZ/issues/125)
 > for updates.
 
@@ -131,6 +133,44 @@ The client authenticates with your normal shop account **email and password**.
   unless you pass another `base_url`). This library does not store or transmit
   them anywhere else.
 - Use a dedicated account if you're uncomfortable automating your primary one.
+
+### Using a browser session (experimental)
+
+Instead of logging in, the client can use a session you opened yourself in a
+browser:
+
+```python
+client = RohlikAPI.from_session_cookie(
+    os.environ["ROHLIK_SESSION"],
+    base_url=SITES["cz"].base_url,
+)
+async with client:
+    cart = await client.cart.get_content()
+```
+
+Log in to the shop in a private window, then copy the value of its session cookie
+from the developer tools (Application or Storage → Cookies). Close the window
+**without logging out**, since logging out would end the session.
+
+| Shop | Cookie name |
+|------|-------------|
+| Rohlík.cz, Gurkerl.at, Sezamo.ro | `PHPSESSION` |
+| Knuspr.de | `PHPSESSION_de-production` |
+| Kifli.hu | `PHPSESSION_prod` |
+
+- **The cookie gives full access to your account.** Store it like a password and
+  never post it anywhere.
+- The client never logs in or out. How long a session lasts is not known yet.
+- When the session ends, the shop does not report an error, it answers with empty
+  data. The client therefore checks the session on first use, before every
+  `get_data()` and otherwise at most every 5 minutes, and raises
+  `SessionExpiredError` (a subclass of `InvalidCredentialsError`). You then need a
+  new cookie.
+- The user's ID and name are only known from a login, so `client.user_id` is `None`
+  and `get_data()["login"]["data"]["user"]` is `None`.
+- An account with no saved address, no past order and no reusable bags record cannot
+  be recognised as logged in.
+- Only reading was tested with a real session, and only on Rohlík.cz.
 
 ## Typed models
 
@@ -442,7 +482,8 @@ except APIRequestFailedError as err:
 - **Critical / mutating operations** (login, `cart.get_content`, `cart.delete_item`,
   `account.get_shopping_list`) **raise** `APIRequestFailedError` on failure.
   Login raises `InvalidCredentialsError` for a wrong email or password, and
-  `RohlikAPIError` for any other status the shop reports.
+  `RohlikAPIError` for any other status the shop reports. With a session cookie,
+  any call can raise `SessionExpiredError`.
 - **Read / optional fetches** (most `orders`, `delivery`, `account`, `products`,
   and `recipes` getters) **return `None`** on failure, so an aggregate fetch can
   continue gracefully.

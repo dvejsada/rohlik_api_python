@@ -27,6 +27,7 @@ classifiers = [
 ]
 dependencies = [
     "aiohttp>=3.10",
+    "yarl>=1.9",
 ]
 
 [project.optional-dependencies]
