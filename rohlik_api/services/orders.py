@@ -139,17 +139,26 @@ class OrderService(BaseService):
             _LOGGER.warning("Error fetching order detail for %s: %s", order_id, err)
             return None
 
-    async def get_upcoming(self) -> list[UpcomingOrder] | None:
+    async def get_upcoming(
+        self, *, session_max_age: float | None = None
+    ) -> list[UpcomingOrder] | None:
         """Get upcoming (not yet delivered) orders as typed models.
 
         Typed counterpart of :meth:`get_next`, which keeps returning the raw list.
+
+        Args:
+            session_max_age: How old the last check of a browser session may be,
+                in seconds. The shop answers an ended session with empty data,
+                so pass a small value when "no orders" must not be mistaken for
+                an ended session. The default is the client's usual interval;
+                it has no effect on a password login.
 
         Returns:
             list: Upcoming orders, soonest delivery slot first (empty if there
             are none), or None if the request fails or the response is not a
             list.
         """
-        await self._ensure_logged_in()
+        await self._ensure_logged_in(max_age=session_max_age)
 
         try:
             response = await self._http.get(Endpoints.NEXT_ORDER)

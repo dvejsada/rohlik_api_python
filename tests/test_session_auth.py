@@ -289,6 +289,18 @@ class TestExpiry:
                 await client.cart.delete_item("1")
         assert {method for method, _, _ in shop.requests} == {"GET"}
 
+    async def test_ended_session_is_not_taken_for_no_orders(self, shop, client):
+        """With a small session_max_age, an ended session raises instead."""
+        await client.orders.get_upcoming()
+        shop.valid.clear()
+        advance(client, 60)
+        # The default interval still trusts the last check, so the shop is asked.
+        await client.orders.get_upcoming()
+        assert shop.count(Endpoints.NEXT_ORDER) == 2
+        with pytest.raises(SessionExpiredError):
+            await client.orders.get_upcoming(session_max_age=5)
+        assert shop.count(Endpoints.NEXT_ORDER) == 2
+
     async def test_cart_changes_in_a_row_share_one_check(self, shop, client):
         for item in ("1", "2", "3"):
             await client.cart.delete_item(item)
