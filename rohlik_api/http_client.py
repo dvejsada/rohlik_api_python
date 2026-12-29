@@ -256,6 +256,15 @@ class HttpClient:
         """Make a POST request."""
         return await self._request("POST", endpoint, data=data, json_data=json, headers=headers)
 
+    async def put(
+        self,
+        endpoint: str,
+        json: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Response:
+        """Make a PUT request."""
+        return await self._request("PUT", endpoint, json_data=json, headers=headers)
+
     async def delete(
         self,
         endpoint: str,

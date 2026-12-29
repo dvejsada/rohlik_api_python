@@ -17,7 +17,7 @@ from rohlik_api import (
     RohlikAPI,
     SessionExpiredError,
 )
-from rohlik_api.services.cart import _CHANGE_MAX_AGE
+from rohlik_api.services.base import CHANGE_MAX_AGE
 from rohlik_api.session_auth import VERIFY_INTERVAL, parse_session_cookie
 
 COOKIE = "S3cretSessionValue"
@@ -281,7 +281,7 @@ class TestExpiry:
         """The shop would accept it and change an anonymous cart."""
         await client.cart.get_content()
         shop.valid.clear()
-        advance(client, _CHANGE_MAX_AGE + 1)
+        advance(client, CHANGE_MAX_AGE + 1)
         with pytest.raises(SessionExpiredError):
             if change == "add":
                 await client.cart.add_items([{"product_id": 1, "quantity": 1}])
