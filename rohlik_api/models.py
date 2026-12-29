@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal, Protocol
+from urllib.parse import urljoin
 
 from .helpers import format_price, image_url, parse_datetime
 
@@ -1310,6 +1311,58 @@ class DeliveryTracking:
         if self.early_delivery_requested and self.early_delivery_allowed_from is not None:
             return self.early_delivery_allowed_from
         return self.slot_since
+
+
+@dataclass(slots=True)
+class Notification:
+    """A message from the shop to the user, as listed under the app's bell icon.
+
+    The shop mixes messages about the account (e.g. credits for returned
+    packaging) with advertising, and does not label them.
+
+    Attributes:
+        id: The message ID. Newer messages have been seen to have higher IDs.
+        title: Headline, in the shop's language.
+        text: Message text, in the shop's language.
+        link: Full URL of the page the message leads to, or None.
+        date: Day the message was sent, as the shop writes it: without a year,
+            e.g. ``"27.12."``.
+        clicked: Whether the user has opened the message, or None if unknown.
+    """
+
+    id: int
+    title: str | None
+    text: str | None
+    link: str | None
+    date: str | None
+    clicked: bool | None
+
+    @classmethod
+    def from_api(cls, data: Any, base_url: str = "") -> Notification | None:
+        """Build a message from a list entry, or None if it has no ID.
+
+        ``base_url`` is the shop's URL, used to complete a relative link.
+        """
+        data = _as_dict(data)
+        notification_id = _as_int(data.get("id"))
+        if notification_id is None:
+            return None
+        link = _as_str(data.get("link"))
+        if link is not None:
+            try:
+                link = urljoin(base_url, link)
+            except ValueError:
+                link = None
+            else:
+                link = link if link.startswith(("https://", "http://")) else None
+        return cls(
+            id=notification_id,
+            title=_as_str(data.get("title")),
+            text=_as_str(data.get("text")),
+            link=link,
+            date=_as_str(data.get("createdAt")),
+            clicked=_as_bool(data.get("clicked")),
+        )
 
 
 @dataclass(slots=True)

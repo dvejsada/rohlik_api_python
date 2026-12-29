@@ -343,6 +343,11 @@ premium = await client.account.get_premium_profile()
 bags = await client.account.get_bags_info()
 announcements = await client.account.get_announcements()
 
+# The shop's latest messages (credits for returned packaging, advertising)
+# -> list[Notification] (newest first) | None
+notifications = await client.account.get_notifications()
+# [Notification(id=1, title="...", text="...", link="https://...", date="27.12.", clicked=False)]
+
 # Shopping list by ID -> ShoppingList
 shopping_list = await client.account.get_shopping_list("list_id_here")
 # ShoppingList(name="My List", products_in_list=[...])

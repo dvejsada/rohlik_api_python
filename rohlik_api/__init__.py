@@ -37,6 +37,7 @@ from .models import (
     IngredientProductGroup,
     IngredientProducts,
     NextDelivery,
+    Notification,
     NutritionalValue,
     OrderItem,
     Product,
@@ -56,7 +57,7 @@ from .models import (
 )
 from .sites import SITES, Site
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 __all__ = [
     # Main client (facade)
     "RohlikAPI",
@@ -103,6 +104,7 @@ __all__ = [
     "GeoPoint",
     "NextDelivery",
     "ReturnablesDeclaration",
+    "Notification",
     "TrackingStatus",
     "DeliveryEtaSource",
     # Utilities

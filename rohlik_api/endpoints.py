@@ -123,6 +123,11 @@ class Endpoints:
         )
 
     @classmethod
+    def notifications(cls, size: int = 5) -> str:
+        """Build the endpoint URL listing the shop's latest messages to the user."""
+        return f"/api/v1/notifications?size={int(size)}"
+
+    @classmethod
     def week_sales(cls, page: int = 0, size: int = 30, sort: str = "recommended") -> str:
         """Build the 'deals of the week' (Akce týdne) component URL."""
         return (
