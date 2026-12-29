@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any, Literal
 
 from ..endpoints import Endpoints
 from ..errors import APIRequestFailedError
-from ..http_client import HTTP_ERRORS
-from ..models import DeliveryTracking, NextDelivery, OrderItem, UpcomingOrder
-from .base import BaseService
+from ..http_client import HTTP_ERRORS, Response
+from ..models import (
+    DeliveryTracking,
+    NextDelivery,
+    OrderItem,
+    ReturnablesDeclaration,
+    UpcomingOrder,
+)
+from .base import CHANGE_MAX_AGE, BaseService
 from .products import FAVOURITES_PAGE_SIZE, ProductService
 
 TrackingOutcome = Literal["ok", "not_found", "failed"]
@@ -19,6 +26,19 @@ TrackingOutcome = Literal["ok", "not_found", "failed"]
 _READ_ERRORS: tuple[type[Exception], ...] = (*HTTP_ERRORS, ValueError)
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _shop_message(response: Response) -> str | None:
+    """The shop's own explanation in an error response, or None without one."""
+    try:
+        data = response.json()
+    except ValueError:
+        return None
+    messages = data.get("messages") if isinstance(data, dict) else None
+    if not isinstance(messages, list):
+        return None
+    texts = [m.get("content") for m in messages if isinstance(m, dict)]
+    return " ".join(t for t in texts if isinstance(t, str) and t) or None
 
 
 class OrderService(BaseService):
@@ -119,17 +139,26 @@ class OrderService(BaseService):
             _LOGGER.warning("Error fetching order detail for %s: %s", order_id, err)
             return None
 
-    async def get_upcoming(self) -> list[UpcomingOrder] | None:
+    async def get_upcoming(
+        self, *, session_max_age: float | None = None
+    ) -> list[UpcomingOrder] | None:
         """Get upcoming (not yet delivered) orders as typed models.
 
         Typed counterpart of :meth:`get_next`, which keeps returning the raw list.
+
+        Args:
+            session_max_age: How old the last check of a browser session may be,
+                in seconds. The shop answers an ended session with empty data,
+                so pass a small value when "no orders" must not be mistaken for
+                an ended session. The default is the client's usual interval;
+                it has no effect on a password login.
 
         Returns:
             list: Upcoming orders, soonest delivery slot first (empty if there
             are none), or None if the request fails or the response is not a
             list.
         """
-        await self._ensure_logged_in()
+        await self._ensure_logged_in(max_age=session_max_age)
 
         try:
             response = await self._http.get(Endpoints.NEXT_ORDER)
@@ -234,6 +263,71 @@ class OrderService(BaseService):
             return NextDelivery.resolve(order, tracking)
         except ValueError as err:
             raise APIRequestFailedError(f"Inconsistent delivery tracking: {err}") from err
+
+    async def declare_returnables(
+        self, order_id: int, quantities: Mapping[int, int]
+    ) -> ReturnablesDeclaration:
+        """Tell the shop which returnables the courier will collect with an order.
+
+        This is the app's "bags to return" form for an order that has not been
+        delivered yet. It announces the items; it does not change the number of
+        bags on the account (:meth:`AccountService.get_bags_info`), which the
+        shop updates once the courier has taken them.
+
+        Uses an unofficial endpoint observed on Rohlík.cz. The other shops have
+        it too, but it has not been tried there.
+
+        Args:
+            order_id: The ID of the upcoming order.
+            quantities: Number of pieces to return per returnable type ID.
+                Rohlík.cz uses type 85 for its reusable bags. The IDs may differ
+                between shops.
+
+        Returns:
+            ReturnablesDeclaration: The shop's confirmation.
+
+        Raises:
+            TypeError: If an ID or a quantity is not an int.
+            ValueError: If ``quantities`` is empty, or an ID or a quantity is
+                negative.
+            APIRequestFailedError: If the request fails, the shop refuses the
+                declaration (with the shop's message), or it does not confirm it.
+        """
+        if not quantities:
+            raise ValueError("quantities must not be empty")
+        for value in (order_id, *quantities.keys(), *quantities.values()):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"IDs and quantities must be int, not {type(value).__name__}")
+            if value < 0:
+                raise ValueError("IDs and quantities must not be negative")
+        await self._ensure_logged_in(max_age=CHANGE_MAX_AGE)
+
+        payload = {
+            "orderId": order_id,
+            "items": [
+                {"typeId": type_id, "quantity": quantity}
+                for type_id, quantity in quantities.items()
+            ],
+        }
+        error = f"Failed to declare returnables for order {order_id}"
+        try:
+            response = await self._http.put(Endpoints.RETURNABLES_DECLARATION, json=payload)
+        except HTTP_ERRORS as err:
+            raise APIRequestFailedError(f"{error}: {str(err) or type(err).__name__}") from err
+        try:
+            response.raise_for_status()
+        except HTTP_ERRORS as err:
+            reason = _shop_message(response) or err
+            raise APIRequestFailedError(f"{error}: {reason}") from err
+        try:
+            declaration = ReturnablesDeclaration.from_api(response.json())
+        except ValueError as err:
+            raise APIRequestFailedError(f"{error}: unreadable response") from err
+        if declaration.title is None and declaration.description is None:
+            # E.g. a 200 with an error envelope: not a confirmation.
+            reason = _shop_message(response) or "the shop did not confirm it"
+            raise APIRequestFailedError(f"{error}: {reason}")
+        return declaration
 
     async def get_items(self, order_id: int) -> list[OrderItem] | None:
         """Get the line items of a single order.

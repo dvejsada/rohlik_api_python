@@ -1313,6 +1313,39 @@ class DeliveryTracking:
 
 
 @dataclass(slots=True)
+class ReturnablesDeclaration:
+    """The shop's confirmation of the returnables declared for an order.
+
+    Attributes:
+        title: Confirmation headline, in the shop's language.
+        description: Confirmation text, with the delivery window.
+        total_refund: Refund the shop expects to pay for the declared items, or
+            None when it states none (e.g. for bags without a deposit).
+        currency: ISO 4217 currency code, e.g. ``"CZK"``.
+    """
+
+    title: str | None
+    description: str | None
+    total_refund: float | None
+    currency: str | None
+
+    @classmethod
+    def from_api(cls, data: Any) -> ReturnablesDeclaration:
+        """Build the confirmation from a declaration response."""
+        data = _as_dict(data)
+        refund = data.get("totalDeclaredRefundAmount")
+        if isinstance(refund, dict):
+            # Only null has been observed; other amounts are {amount, currency}.
+            refund = refund.get("amount")
+        return cls(
+            title=_as_str(data.get("title")),
+            description=_as_str(data.get("desc")),
+            total_refund=_as_float(refund),
+            currency=_as_str(data.get("currency")),
+        )
+
+
+@dataclass(slots=True)
 class UpcomingOrder:
     """An order that has not been delivered yet.
 

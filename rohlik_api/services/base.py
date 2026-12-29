@@ -11,6 +11,11 @@ from ..http_client import HTTP_ERRORS, HttpClient
 
 _LOGGER = logging.getLogger(__name__)
 
+# How old the last check of a browser session may be before a change, in seconds.
+# The shop can accept a change from an ended session without an error (e.g. a
+# cart change goes to an anonymous cart).
+CHANGE_MAX_AGE = 10.0
+
 
 class BaseService:
     """Base class for all Rohlik API services.
@@ -22,7 +27,8 @@ class BaseService:
         anything using :meth:`_fetch_endpoint`) return ``None`` on a request
         failure, so an aggregate call such as :meth:`RohlikAPI.get_data` can
         degrade gracefully. Critical or mutating operations (login, logout,
-        ``cart.get_content``, ``cart.delete_item``, ``account.get_shopping_list``)
+        ``cart.get_content``, ``cart.delete_item``, ``account.get_shopping_list``,
+        ``orders.declare_returnables``)
         instead raise :class:`~rohlik_api.APIRequestFailedError`.
 
     Args:

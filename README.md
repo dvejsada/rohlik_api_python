@@ -189,7 +189,7 @@ cart.products[0].name                    # str
 asdict(cart)
 ```
 
-Raw passthrough endpoints (`orders.*` apart from the delivery-tracking methods, `delivery.*`, `account.get_premium_profile`,
+Raw passthrough endpoints (`orders.*` apart from the delivery-tracking methods, `get_items` and `declare_returnables`, `delivery.*`, `account.get_premium_profile`,
 `account.get_bags_info`, `account.get_announcements`, and `get_data`) return the
 decoded JSON as `dict` / `list`, since they are not reshaped by the client.
 
@@ -304,6 +304,12 @@ nxt = await client.orders.get_next_delivery()
 # currency, image. Costs one request, two if some lines carry no picture
 # (those are looked up together via the product cards).
 items = await client.orders.get_items(order_id=12345678)
+
+# Announce the reusable bags the courier will collect with an upcoming order
+# (type ID -> quantity) -> ReturnablesDeclaration; raises on failure or refusal.
+# 85 is the type of Rohlík.cz's reusable bags; other shops may use another ID.
+confirmation = await client.orders.declare_returnables(12345678, {85: 7})
+# title, description (the shop's texts), total_refund, currency
 ```
 
 See [Tracking a delivery](#tracking-a-delivery) for what these return.

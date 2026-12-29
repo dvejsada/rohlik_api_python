@@ -33,6 +33,9 @@ class Endpoints:
     NEXT_ORDER = "/api/v3/orders/upcoming"
     LAST_ORDER = "/api/v3/orders/delivered?offset=0&limit=1"
 
+    # Reusable bags (and other returnables) the customer will hand to the courier
+    RETURNABLES_DECLARATION = "/api/v1/customer-returnables/declaration"
+
     # Account
     PREMIUM_PROFILE = "/services/frontend-service/premium/profile"
     BAGS = "/api/v1/reusable-bags/user-info"

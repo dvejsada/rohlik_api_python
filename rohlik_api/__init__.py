@@ -48,6 +48,7 @@ from .models import (
     RecipeDetail,
     RecipeSearchResults,
     RecipeSummary,
+    ReturnablesDeclaration,
     SearchResults,
     ShoppingList,
     TrackingStatus,
@@ -55,7 +56,7 @@ from .models import (
 )
 from .sites import SITES, Site
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 __all__ = [
     # Main client (facade)
     "RohlikAPI",
@@ -101,6 +102,7 @@ __all__ = [
     "DeliveryDestination",
     "GeoPoint",
     "NextDelivery",
+    "ReturnablesDeclaration",
     "TrackingStatus",
     "DeliveryEtaSource",
     # Utilities
